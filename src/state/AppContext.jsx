@@ -1,12 +1,15 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { api } from '../api.js';
 
-// Shared data for every screen: live answers from the backend, and the guest's
-// chosen party. Each screen reads the same API as a real server.
+// What every screen shares. Screens read their data with useGet() and change it with post(), through api.js,
+// exactly as they would ask a real server. After every change the screens ask again, as a real frontend refetches
+// after a POST, and every 20 seconds too, so the minutes a party has sat grow on their own.
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
   const [tick, setTick] = useState(0);
+  // Bumped by every change, so the screens read their data again.
+  const [dataVersion, setDataVersion] = useState(0);
 
   // The party the guest is viewing the app as (none until one is picked).
   const [guestParty, setGuestParty] = useState(null);
@@ -18,7 +21,14 @@ export function AppProvider({ children }) {
     return () => clearInterval(timer);
   }, []);
 
-  const value = { tick, guestParty, setGuestParty };
+  /** A request that changes the data, such as a party joining the list. */
+  async function post(path, body) {
+    const answer = await api.post(path, body);
+    if (answer.status < 300) setDataVersion((v) => v + 1);
+    return answer;
+  }
+
+  const value = { tick, dataVersion, guestParty, setGuestParty, post };
 
   return (
     <AppContext.Provider value={value}>
@@ -33,10 +43,10 @@ export function useApp() {
 
 /**
  * Read one backend path; null until it arrives.
- * Asked again every 20 seconds.
+ * Asked again after every change and every 20 seconds.
  */
 export function useGet(path) {
-  const { tick } = useApp();
+  const { tick, dataVersion } = useApp();
   const [answer, setAnswer] = useState(null);
 
   useEffect(() => {
@@ -49,7 +59,7 @@ export function useGet(path) {
     return () => {
       live = false;
     };
-  }, [path, tick]);
+  }, [path, tick, dataVersion]);
 
   return answer;
 }
